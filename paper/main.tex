@@ -279,84 +279,179 @@ Gradients pass through rounding via straight-through estimation \citep{bengio201
 \subsection{Setup}
 \label{sec:setup}
 
-\paragraph{Models and cache budget.}
-We test four pretrained GQA models spanning $0.6\text{B}$ to $32\text{B}$ parameters ($28\text{--}64$ layers) across two distinct families:
-\begin{itemize}
-  \item \textbf{Qwen3-0.6B-Base} \citep{yang2025qwen3}: 28 layers ($16$Q/$8$KV, $d{=}128$), $114.7$\,KB/token in \texttt{bf16}.
-  \item \textbf{Qwen3-4B} \citep{yang2025qwen3}: 36 layers ($32$Q/$8$KV, $d{=}128$), $147.5$\,KB/token in \texttt{bf16}.
-  \item \textbf{Meta-Llama-3.1-8B-Instruct} \citep{dubey2024llama3}: 32 layers ($32$Q/$8$KV, $d{=}128$, no QK-norm, piecewise Llama-3 RoPE), $131.1$\,KB/token in \texttt{bf16}.
-  \item \textbf{Qwen3-32B} \citep{yang2025qwen3}: 64 layers ($64$Q/$8$KV, $d{=}128$), $262.1$\,KB/token in \texttt{bf16}.
-\end{itemize}
-Unless noted otherwise, \kvbits\ uses the \emph{exact same} configuration across all four models: a 2\,KB per-token code ($r{=}4{,}096$ \texttt{int4} values), $r_{\mathrm{layer}}{=}1{,}536$ active coordinates per layer ($g{=}256$ global plus $b{=}1{,}280$ local), $4$ exact sink tokens, a $128$-token exact recent window, and block flush size $16$. This shrinks every coded token to $2$\,KB (\textbf{72$\times$ raw} on Qwen3-4B, \textbf{64$\times$} on Llama-3.1-8B, and \textbf{128$\times$} on Qwen3-32B). Including the fixed $132$-token exact buffer ($19.5$\,MB on Qwen3-4B; $34.6$\,MB on Qwen3-32B), a 32k-token cache totals $84.7$\,MB vs.\ $4.72$\,GB on Qwen3-4B (\textbf{56$\times$ total}, approaching $67\times$ at 128k) and $99.9$\,MB vs.\ $8.39$\,GB on Qwen3-32B (\textbf{84$\times$ total}).
+\paragraph{Models and unified 2\,KB budget.}
+We evaluate four pretrained GQA models spanning $0.6\text{B}$ to $32\text{B}$ parameters ($28\text{--}64$ layers) across two distinct families (\cref{tab:models}): Qwen3-0.6B-Base, Qwen3-4B, and Qwen3-32B \citep{yang2025qwen3}, plus Meta-Llama-3.1-8B-Instruct \citep{dubey2024llama3} (which lacks QK-norm and uses piecewise Llama-3 RoPE). Unless noted otherwise, \kvbits\ uses the \emph{exact same} configuration on every model: a 2\,KB per-token code ($r{=}4{,}096$ \texttt{int4} values), $r_{\mathrm{layer}}{=}1{,}536$ active coordinates per layer ($g{=}256$ global plus $b{=}1{,}280$ cyclic local), $4$ exact sink tokens, a $128$-token exact recent window, and block flush size $16$. As model depth scales from $28$ to $64$ layers, raw compression rises from $56\times$ to \textbf{128$\times$} while folded codec overhead drops from $5.6\%$ to \textbf{1.2\%} of model weights (breaking even around $3{,}100\text{--}3{,}800$ cached tokens of a single prompt).
+
+\begin{table}[!ht]
+\centering
+\caption{\textbf{Evaluated models under the same 2\,KB/token code} ($r{=}4{,}096$, $r_{\mathrm{layer}}{=}1{,}536$, $g{=}256$, $4$ sinks + $128$ exact window). Total 32k ratio includes the fixed $132$-token exact \texttt{bf16} buffer; break-even is the coded token count where cache savings exceed folded codec size.}
+\label{tab:models}
+\footnotesize
+\setlength{\tabcolsep}{4.8pt}
+\begin{tabular}{@{}l l r c r r@{}}
+\toprule
+Model & Architecture ($L$, $H_q / H_{\mathrm{kv}}$, $d$) & \texttt{bf16} / tok & \textbf{\kvbits\ (raw / 32k total)} & Folded codec & Break-even \\
+\midrule
+Qwen3-0.6B-Base & $28$L, $16$Q / $8$KV, $128$ & 114.7 KB & $56\times$ / $45.7\times$ & 0.43 GB (dense ref.) & 3.8k tok \\
+Qwen3-4B & $36$L, $32$Q / $8$KV, $128$ & 147.5 KB & \textbf{72$\times$} / $55.7\times$ & 453.8 MB (5.6\%) & 3.1k tok \\
+Llama-3.1-8B-Instruct & $32$L, $32$Q / $8$KV, $128$ & 131.1 KB & \textbf{64$\times$} / $50.8\times$ & 403.4 MB (2.5\%) & 3.1k tok \\
+Qwen3-32B & $64$L, $64$Q / $8$KV, $128$ & 262.1 KB & \textbf{128$\times$} / $84.0\times$ & 806.8 MB (\textbf{1.2\%}) & 3.1k tok \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \paragraph{Training and holdouts.}
-KL healing trains only on WikiText-2 train and Python source files (plus self-generated text on Qwen3-0.6B), using batch size 1 of length $T$ ($n_{\mathrm{rep}}{=}T/4$ repeat tokens, $S_{\mathrm{pos}}{=}36{,}864$) and coordinate-normalized Adam ($\beta_1{=}0.9$, $\beta_2{=}0.999$, 20-step warmup, cosine decay to $0.1\times$ base lr). Main models train for $3{,}600$ steps ($1{,}200$ steps at $2{\times}10^{-3}$, then $2{,}400$ at $5{\times}10^{-4}$): Qwen3-4B ($T{=}4{,}096$, $6.4$\,h on L4), Llama-3.1-8B ($T{=}2{,}048$, $3.9$\,h on L4), and Qwen3-32B ($T{=}2{,}048$, $2.3$\,h on one 96\,GiB RTX PRO 6000 Blackwell). Fast ablations in \cref{sec:ablations} use $600$ steps on Qwen3-0.6B ($T{=}8{,}192$, $55$\,min). All evaluation benchmarks---LongBench, RULER, and arXiv---are strictly held out.
+KL healing trains only on WikiText-2 train and Python source files (plus self-generated text on Qwen3-0.6B), using batch size 1 of length $T$ ($n_{\mathrm{rep}}{=}T/4$ repeat tokens, $S_{\mathrm{pos}}{=}36{,}864$) and coordinate-normalized Adam ($\beta_1{=}0.9$, $\beta_2{=}0.999$, 20-step warmup, cosine decay to $0.1\times$ base lr). Main models train for $3{,}600$ steps ($1{,}200$ steps at $2{\times}10^{-3}$, then $2{,}400$ at $5{\times}10^{-4}$): Qwen3-4B ($T{=}4{,}096$, $6.4$\,h on L4), Llama-3.1-8B ($T{=}2{,}048$, $3.9$\,h on L4), and Qwen3-32B ($T{=}2{,}048$, $2.3$\,h on one 96\,GiB Blackwell). Fast ablations in \cref{sec:ablations} use $600$ steps on Qwen3-0.6B ($T{=}8{,}192$, $55$\,min). Notably, healing KL converges even lower on larger models ($0.0259$ repeat / $0.0376$ filler KL on Llama-3.1-8B; $0.0350$ repeat / $0.0790$ filler KL on 64-layer Qwen3-32B at $128\times$). All evaluation benchmarks---LongBench, RULER, and arXiv---are strictly held out.
 
 \paragraph{Runtime and fair speed baseline.}
-All 4B--32B evaluations run through our drop-in Hugging Face cache (\texttt{KVBitsCache}) with standard \texttt{model.generate()} and no model patching. Primary 4B/8B timing runs on one 24\,GB NVIDIA L4 ($300$\,GB/s HBM, 58 SMs), and high-bandwidth / 32B scaling runs on one 96\,GiB NVIDIA RTX PRO 6000 Blackwell Server ($1.8$\,TB/s GDDR7, 188 SMs), both with CUDA graphs and L2 cache flushes between iterations. For a fair \texttt{bf16} speed baseline, we use a mask-free static cache that dispatches PyTorch FlashDecoding (Hugging Face's default \texttt{StaticCache} passes a dense mask that slows \texttt{bf16} by $4\times$ to $215$\,ms).
+All 4B--32B evaluations use our drop-in Hugging Face \texttt{KVBitsCache} with standard \texttt{model.generate()} and no model patching. We benchmark serving on two single-GPU tiers: a 24\,GB NVIDIA L4 ($300$\,GB/s HBM, 58 SMs, \texttt{sm\_89}) and a 96\,GiB NVIDIA RTX PRO 6000 Blackwell ($1.8$\,TB/s GDDR7, 188 SMs, \texttt{sm\_120}), using CUDA graphs and L2 cache flushes between iterations. For a fair \texttt{bf16} speed baseline, we use a mask-free static cache dispatching PyTorch FlashDecoding (Hugging Face's default \texttt{StaticCache} passes a dense mask that slows \texttt{bf16} by $4\times$ to $215$\,ms on L4).
 
-\subsection{Long-Context Accuracy on Qwen3-4B (\texorpdfstring{72$\times$}{72x} Compression)}
-\label{sec:qwen4b_acc}
+\subsection{Long-Context Accuracy Across Scales and Families (\texorpdfstring{64--128$\times$}{64-128x})}
+\label{sec:accuracy}
 
-\paragraph{Official LongBench.}
-We evaluate Qwen3-4B (non-thinking mode, middle truncation at $31{,}500$ tokens) on 8 official LongBench tasks \citep{bai2024longbench} covering QA, retrieval, summarization, and code completion ($50$ prompts/task = $400$ prompts/arm). With the fused CUDA decoder, our 2\,KB token scores \textbf{56.91 vs.\ 57.31} (\textbf{99.30\%} of exact \texttt{bf16}) and achieves 100\% on passage retrieval (\cref{tab:longbench}). At the same byte budget, StreamingLLM scores 40.19 and SnapKV \citep{li2024snapkv} scores 54.87. KIVI-2 scores 56.62 with a $13.5\times$ larger cache.
-
-Because token eviction is \emph{orthogonal} to \kvbits, the two compose directly: pooling SnapKV's observation-window votes across layers to evict $50\%$ of prompt tokens and storing the surviving tokens as 2\,KB \kvbits\ codes (\textbf{1\,KB/token, 144$\times$ raw compression}) retains \textbf{56.95 (99.37\% of exact \texttt{bf16})} using the two-pass kernel.
+\paragraph{Official 8-task LongBench.}
+\cref{tab:longbench} compares \kvbits\ against exact \texttt{bf16} and byte-matched eviction or per-layer quantization baselines across Qwen3-4B ($72\times$), Llama-3.1-8B-Instruct ($64\times$), and Qwen3-32B ($128\times$) on 8 official LongBench tasks \citep{bai2024longbench} covering single- and multi-document QA, retrieval, summarization, and code completion ($50$ prompts/task = $400$ prompts/arm; truncated at $31{,}500$ tokens on 4B/32B and $24{,}000$ on 8B to fit 24\,GB \texttt{bf16} prefill). Three results stand out:
+\begin{itemize}
+  \item \textbf{98.8--100.6\% of exact \texttt{bf16} from 32 to 64 layers.} With the fused CUDA decoder, the 2\,KB token retains \textbf{99.30\%} of \texttt{bf16} on Qwen3-4B ($56.91$ vs.\ $57.31$), \textbf{98.83\%} on Llama-3.1-8B ($58.39$ vs.\ $59.08$), and \textbf{100.59\%} on 64-layer Qwen3-32B ($49.62$ vs.\ $49.33$), hitting \textbf{100\%} on passage retrieval across every model.\footnote{Following official LongBench, \texttt{TriviaQA} and \texttt{LCC} use untemplated raw completion (\texttt{use\_chat=False}), which omits Qwen3's \texttt{<think></think>} non-thinking prefix; on RL-post-trained Qwen3-32B this often elicits \texttt{<think>} or markdown fences on line 1 in \emph{both} \texttt{bf16} and \kvbits\ equally. Across the 6 chat-templated tasks, Qwen3-32B rises from $52.85$ (4B) to $54.31$ (\texttt{bf16}) and \textbf{54.40} (\kvbits), gaining $+6.5$ points on HotpotQA and $+10.3$ on 2WikiMQA.} Cross-layer KV redundancy grows roughly proportionally with depth: doubling layers from $32$ to $64$ doubles compression to $128\times$ at a fixed 2\,KB/token budget without losing accuracy.
+  \item \textbf{Strong gains over eviction and per-layer quantization.} At the same 2\,KB/token budget, StreamingLLM drops to $40.19$ ($70.1\%$) and SnapKV \citep{li2024snapkv} scores $54.87$ on Qwen3-4B and $57.24$ on Llama-3.1-8B. KIVI-2 scores $56.62$ despite using a $13.5\times$ larger cache ($27.6$\,KB/token).
+  \item \textbf{Orthogonal composition to 1\,KB/token (144$\times$).} Pooling SnapKV's observation-window votes across layers to evict $50\%$ of prompt tokens and storing the kept tokens as 2\,KB \kvbits\ codes reaches \textbf{1\,KB/token (144$\times$)} on Qwen3-4B while retaining \textbf{56.95 (99.37\% of \texttt{bf16})} with the two-pass decoder.
+\end{itemize}
 
 \begin{table}[!ht]
 \centering
-\caption{\textbf{Official 8-task LongBench on Qwen3-4B} (50 prompts/task = 400 prompts/arm; Qasper, MultiFieldQA, HotpotQA, 2WikiMQA, TriviaQA, PassageRetrieval, GovReport, LCC). The fused kernel retains \textbf{99.30\%} of the \texttt{bf16} score. The two-pass kernel with 50\% SnapKV eviction retains 99.37\% at 1\,KB/token.}
+\caption{\textbf{Official 8-task LongBench across model scales and families} ($50$ prompts/task = $400$ prompts/arm). Columns marked $\dagger$ use LongBench's untemplated completion mode (\texttt{use\_chat=False}), which omits Qwen3's non-thinking tag on 32B in both \texttt{bf16} and \kvbits. Across all three backbones ($64\text{--}128\times$), the 2\,KB token retains \textbf{98.8--100.6\%} of exact \texttt{bf16}.}
 \label{tab:longbench}
 \footnotesize
-\setlength{\tabcolsep}{3.3pt}
-\begin{tabular}{@{}l r c c c c c c c c c@{}}
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{@{}l l r c c c c c c c c c@{}}
 \toprule
-Method & B/tok (ratio) & Qasp & MFQA & Hotp & 2Wiki & Triv & PassR & GovR & LCC & \textbf{Avg (\% bf16)} \\
+Model & Method & B/tok (ratio) & Qasp & MFQA & Hotp & 2Wiki & Triv$^\dagger$ & PassR & GovR & LCC$^\dagger$ & \textbf{Avg (\% bf16)} \\
 \midrule
-Exact \texttt{bf16} & 147,456 ($1\times$) & 44.09 & 58.68 & 56.89 & 41.73 & 86.60 & 100.0 & 15.73 & 54.75 & \textbf{57.31} (100\%) \\
+\multirow{6}{*}{\textbf{Qwen3-4B}}
+ & Exact \texttt{bf16} & 147,456 ($1\times$) & 44.09 & 58.68 & 56.89 & 41.73 & 86.60 & 100.0 & 15.73 & 54.75 & 57.31 (100\%) \\
+ & StreamingLLM ($4{+}444$) & 2,064 ($71\times$) & 22.19 & 33.24 & 41.40 & 33.88 & 81.78 & 42.0 & 12.81 & 54.23 & 40.19 (70.1\%) \\
+ & SnapKV ($448$ tok) & 2,064 ($71\times$) & 35.04 & 53.90 & 55.94 & 41.01 & 86.60 & 100.0 & 13.65 & 52.83 & 54.87 (95.7\%) \\
+ & KIVI-2 ($g{=}32$, $W{=}128$) & 27,648 ($5.3\times$) & 41.92 & 54.99 & 58.07 & 41.66 & 86.60 & 98.0 & 16.14 & 55.55 & 56.62 (98.8\%) \\
+ & \textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 (72$\times$)} & \textbf{42.60} & \textbf{53.88} & \textbf{56.77} & \textbf{43.35} & \textbf{85.27} & \textbf{100.0} & \textbf{16.02} & \textbf{57.36} & \textbf{56.91 (99.30\%)} \\
+ & \textbf{\kvbits\ + SnapKV (50\%)} & \textbf{1,024 (144$\times$)} & \textbf{42.95} & \textbf{54.51} & \textbf{56.77} & \textbf{43.06} & \textbf{85.93} & \textbf{100.0} & \textbf{15.64} & \textbf{56.77} & \textbf{56.95 (99.37\%)} \\
 \midrule
-StreamingLLM ($4{+}444$) & 2,064 ($71\times$) & 22.19 & 33.24 & 41.40 & 33.88 & 81.78 & 42.00 & 12.81 & 54.23 & 40.19 (70.1\%) \\
-SnapKV ($448$ tok, orthog.) & 2,064 ($71\times$) & 35.04 & 53.90 & 55.94 & 41.01 & 86.60 & 100.0 & 13.65 & 52.83 & 54.87 (95.7\%) \\
-KIVI-2 ($g{=}32$, $W{=}128$) & 27,648 ($5.3\times$) & 41.92 & 54.99 & 58.07 & 41.66 & 86.60 & 98.00 & 16.14 & 55.55 & 56.62 (98.8\%) \\
+\multirow{3}{*}{\textbf{Llama-3.1-8B}}
+ & Exact \texttt{bf16} & 131,072 ($1\times$) & 46.74 & 58.93 & 59.75 & 45.72 & 89.75 & 100.0 & 18.50 & 53.25 & 59.08 (100\%) \\
+ & SnapKV ($500$ tok) & 2,048 ($64\times$) & 40.83 & 58.08 & 58.82 & 43.82 & 89.79 & 100.0 & 14.81 & 51.74 & 57.24 (96.89\%) \\
+ & \textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 (64$\times$)} & \textbf{43.57} & \textbf{56.61} & \textbf{59.75} & \textbf{43.26} & \textbf{89.84} & \textbf{100.0} & \textbf{17.62} & \textbf{56.46} & \textbf{58.39 (98.83\%)} \\
 \midrule
-\textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 (72$\times$)} & \textbf{42.60} & \textbf{53.88} & \textbf{56.77} & \textbf{43.35} & \textbf{85.27} & \textbf{100.0} & \textbf{16.02} & \textbf{57.36} & \textbf{56.91 (99.30\%)} \\
-\textbf{\kvbits\ + SnapKV (50\%)} & \textbf{1,024 (144$\times$)} & \textbf{42.95} & \textbf{54.51} & \textbf{56.77} & \textbf{43.06} & \textbf{85.93} & \textbf{100.0} & \textbf{15.64} & \textbf{56.77} & \textbf{56.95 (99.37\%)} \\
+\multirow{2}{*}{\textbf{Qwen3-32B}}
+ & Exact \texttt{bf16} & 262,144 ($1\times$) & 44.33 & 50.31 & 63.40 & 52.04 & 53.75 & 100.0 & 15.77 & 15.03 & 49.33 (100\%) \\
+ & \textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 (128$\times$)} & \textbf{44.06} & \textbf{53.25} & \textbf{63.72} & \textbf{49.59} & \textbf{56.83} & \textbf{100.0} & \textbf{15.75} & \textbf{13.79} & \textbf{49.62 (100.59\%)} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{32k free-running RULER and perplexity.}
-On 32,000-token free-running RULER \citep{hsieh2024ruler} (\cref{tab:ruler}, 10 trials/task), \kvbits\ scores $100\%$ on single-needle, multi-key, and multi-value retrieval ($85.0\%$ vs.\ $87.5\%$ overall). On 8k post-window perplexity ($8 \times 8\text{k}$ tokens), unseen arXiv stays within $+1.48\%$ of exact \texttt{bf16} (while WikiText-2 test improves $-2.56\%$, reflecting mild in-domain adaptation from WikiText-2 train healing).
+\paragraph{32k free-running RULER and held-out perplexity.}
+On 32,000-token free-running RULER \citep{hsieh2024ruler} (\cref{tab:ruler}, $10$ trials/task = $40$ prompts/arm, zero teacher forcing), \kvbits\ achieves \textbf{100\%} on single-needle, multi-key, and multi-value retrieval across every model: $85.0\%$ vs.\ $87.5\%$ overall on Qwen3-4B, $85.0\%$ vs.\ $82.5\%$ on Llama-3.1-8B, and \textbf{100.0\% vs.\ 100.0\%} (including $10/10$ on 5-hop variable tracking) on Qwen3-32B while finishing the 32B evaluation \textbf{1.86$\times$ faster} end-to-end ($426$ vs.\ $792$\,s). On 8k post-window perplexity ($8 \times 8\text{k}$ tokens on Qwen3-4B), unseen arXiv stays within $+1.48\%$ of exact \texttt{bf16} ($11.563$ vs.\ $11.394$, while WikiText-2 test improves $-2.56\%$ from $11.775$ to $11.474$, reflecting mild in-domain adaptation).
 
 \begin{table}[!ht]
 \centering
-\caption{\textbf{Qwen3-4B 32k free-running RULER and 8k post-window perplexity} (unseen arXiv and WikiText-2 test, $8\times 8\text{k}$ tokens).}
+\caption{\textbf{32,000-token free-running RULER across models} ($10$ trials/task = $40$ prompts/arm, greedy decoding, zero teacher forcing).}
 \label{tab:ruler}
 \footnotesize
-\setlength{\tabcolsep}{4.5pt}
-\begin{tabular}{@{}l cccc c cc@{}}
+\setlength{\tabcolsep}{5.2pt}
+\begin{tabular}{@{}l l r cccc c@{}}
 \toprule
-& \multicolumn{5}{c}{32,000-token RULER (free-running)} & \multicolumn{2}{c}{8k PPL (post-window)} \\
-\cmidrule(lr){2-6}\cmidrule(lr){7-8}
-Method & S-NIAH & MK-NIAH & MV-NIAH & VT (5-hop) & \textbf{Mean} & Unseen arXiv & WikiText-2 \\
+Model & Method & Cache / tok & S-NIAH & MK-NIAH & MV-NIAH & VT (5-hop) & \textbf{RULER Mean} \\
 \midrule
-Exact \texttt{bf16} & 100.0\% & 100.0\% & 100.0\% & 50.0\% & 87.5\% & 11.394 & 11.775 \\
-\textbf{\kvbits\ (2\,KB/tok, 72$\times$)} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{40.0\%} & \textbf{85.0\%} & \textbf{11.563} (+1.48\%) & \textbf{11.474} ($-2.56\%$) \\
+\multirow{2}{*}{\textbf{Qwen3-4B}}
+ & Exact \texttt{bf16} & 147,456 B ($1\times$) & 100.0\% & 100.0\% & 100.0\% & 50.0\% & 87.5\% \\
+ & \textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 B (72$\times$)} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{40.0\%} & \textbf{85.0\%} \\
+\midrule
+\multirow{2}{*}{\textbf{Llama-3.1-8B}}
+ & Exact \texttt{bf16} & 131,072 B ($1\times$) & 100.0\% & 100.0\% & 100.0\% & 30.0\% & 82.5\% \\
+ & \textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 B (64$\times$)} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{40.0\%} & \textbf{85.0\%} \\
+\midrule
+\multirow{2}{*}{\textbf{Qwen3-32B}}
+ & Exact \texttt{bf16} & 262,144 B ($1\times$) & 100.0\% & 100.0\% & 100.0\% & 100.0\% & \textbf{100.0\%} \\
+ & \textbf{\kvbits\ (2\,KB/tok)} & \textbf{2,048 B (128$\times$)} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} & \textbf{100.0\%} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Decode Speed, Batched Serving Throughput, and Zero-Materialization Gain}
+\subsection{Decode Speed, Batched Serving Capacity, and Zero-Materialization Gain}
 \label{sec:speed}
 
-\paragraph{End-to-end 32k latency and batched serving.}
-At $B=1$ the fused decoder generates 20.8 tok/s versus 18.6 for \texttt{bf16}. Our separate prefill test measured 12.21 vs.\ 12.23\,s and 11.76 vs.\ 15.40\,GB peak memory. Across matched batches ($B=1,2,3$), \kvbits\ delivers 1.12--1.32$\times$ the throughput of \texttt{bf16} (\cref{tab:batch}). Peak throughput across tested batches rises from 33.0 tok/s at $B=3$ to 97.9 tok/s at $B=96$ (2.96$\times$), holding a 93.7--97.6 tok/s plateau through the capacity limit of $B=169$ (95.9 tok/s in the sweep, 97.1 tok/s in an isolated repeat), where \kvbits\ holds 5.408M cached tokens in 23.02\,GB before graph capture.
+\paragraph{Serving on a 24\,GB NVIDIA L4 ($300$\,GB/s): Qwen3-4B and Llama-3.1-8B.}
+\cref{tab:batch} reports CUDA-graphed 32k decode on one 24\,GB L4. On Qwen3-4B, \kvbits\ generates $20.8$ vs.\ $18.6$ tok/s at $B{=}1$ ($1.12\text{--}1.32\times$ faster across matched $B{=}1\text{--}3$, while separate 32k prefill runs in $12.21$ vs.\ $12.23$\,s using $11.76$ vs.\ $15.40$\,GB peak VRAM), peaks at \textbf{97.9 tok/s} at $B{=}96$ (\textbf{2.96$\times$} \texttt{bf16}'s $33.0$ tok/s peak), and scales to \textbf{$B{=}169$ simultaneous 32k sequences (5.41M cached tokens, 56.3$\times$ batch)} at $95.9$ tok/s ($97.1$ tok/s isolated). On Llama-3.1-8B, \texttt{bf16} fits only $B{=}1$ at $13.0$ tok/s ($20.36$\,GB), whereas \kvbits\ decodes at $13.8$ tok/s at $B{=}1$, peaks at \textbf{102.0 tok/s} at $B{=}75$ (\textbf{7.84$\times$ peak}), and reaches \textbf{$B{=}79$ (2.53M tokens, 79$\times$ batch)} at $100.8$ tok/s ($101.2$ tok/s isolated) before OOM at $B{=}80$.
 
-\paragraph{Measurement protocol.}
-Both paths decode at position 32,000 on synthetic caches, reporting the median of 20 L2-flushed CUDA Graph replays after warmup (plus amortized 16-token block encoding for \kvbits). VRAM is live PyTorch allocation before capture; ratios use unrounded latencies. We verify cache release between batches, probe by $+1$ from $B{=}163$ (Qwen) and $B{=}76$ (Llama), and confirm both endpoints and endpoint timing in fresh processes (peak PyTorch allocations: $23.27$ and $23.26$\,GB). Simultaneous prefill can require more memory.
+\begin{table}[!ht]
+\centering
+\caption{\textbf{32k batched decode on one 24\,GB NVIDIA L4} ($300$\,GB/s HBM, \texttt{sm\_89}, CUDA graph incl.\ amortized 16-token encode). Endpoints $B{=}169$ (OOM at $170$) and $B{=}79$ (OOM at $80$) confirmed in fresh processes.}
+\label{tab:batch}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}l r r ccc ccc@{}}
+\toprule
+& & & \multicolumn{3}{c}{Exact \texttt{bf16} (FlashDecoding)} & \multicolumn{3}{c}{\textbf{\kvbits\ (2\,KB/tok, fused \texttt{sm\_89})}} \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+Model & $B$ & Cached tok & Latency (ms) & Throughput & VRAM & Latency (ms) & Throughput & VRAM \\
+\midrule
+\multirow{8}{*}{\textbf{Qwen3-4B} ($72\times$)}
+ & 1 & 32k & 53.84 & 18.6 tok/s & 12.87 GB & \textbf{48.18} ($1.12\times$) & \textbf{20.8 tok/s} & \textbf{8.69 GB} \\
+ & 2 & 64k & 72.90 & 27.4 tok/s & 17.59 GB & \textbf{59.13} ($1.23\times$) & \textbf{33.8 tok/s} & \textbf{8.78 GB} \\
+ & 3 & 96k & 90.86 & 33.0 tok/s & 22.31 GB & \textbf{68.59} ($1.32\times$) & \textbf{43.7 tok/s} & \textbf{8.86 GB} \\
+ & 4 & 128k & OOM & -- & -- & \textbf{77.03} & \textbf{51.9 tok/s} & \textbf{8.95 GB} \\
+ & 16 & 512k & -- & -- & -- & \textbf{196.18} & \textbf{81.6 tok/s} & \textbf{9.99 GB} \\
+ & 64 & 2.05M & -- & -- & -- & \textbf{671.19} & \textbf{95.4 tok/s} & \textbf{14.10 GB} \\
+ & 96 & 3.07M & -- & -- & -- & \textbf{980.92} & \textbf{97.9 tok/s} & \textbf{16.83 GB} \\
+ & 169 & 5.41M & -- & -- & -- & \textbf{1762.62} & \textbf{95.9 tok/s} & \textbf{23.02 GB} \\
+\midrule
+\multirow{7}{*}{\textbf{Llama-3.1-8B} ($64\times$)}
+ & 1 & 32k & 76.85 & 13.0 tok/s & 20.36 GB & \textbf{72.20} ($1.06\times$) & \textbf{13.8 tok/s} & \textbf{16.65 GB} \\
+ & 2 & 64k & OOM & -- & -- & \textbf{83.79} & \textbf{23.9 tok/s} & \textbf{16.74 GB} \\
+ & 16 & 512k & -- & -- & -- & \textbf{207.04} & \textbf{77.3 tok/s} & \textbf{17.92 GB} \\
+ & 32 & 1.02M & -- & -- & -- & \textbf{360.50} & \textbf{88.8 tok/s} & \textbf{19.27 GB} \\
+ & 64 & 2.05M & -- & -- & -- & \textbf{641.38} & \textbf{99.8 tok/s} & \textbf{21.93 GB} \\
+ & 75 & 2.40M & -- & -- & -- & \textbf{735.28} & \textbf{102.0 tok/s} & \textbf{22.83 GB} \\
+ & 79 & 2.53M & -- & -- & -- & \textbf{783.35} & \textbf{100.8 tok/s} & \textbf{23.14 GB} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\paragraph{Why attending directly in code space matters.}
-Cross-layer compression alone does not guarantee speed. In \cref{fig:speed}(b), we compare 36-layer 32k attention against a cuBLAS materialize-then-attend baseline (PiedPiperKV style \citep{piedpiperkv2026}) at the \emph{exact same} 2\,KB/token cache: a shared \texttt{bf16} latent ($1{,}024$ dims) unpacked to $K_\ell, V_\ell$ per layer before FlashDecoding. Reconstructing K/V takes $115.9$\,ms at $B{=}1$ and $2{,}102.7$\,ms at $B{=}16$. Attending directly to the 2\,KB codes takes \textbf{13.21\,ms} at $B{=}1$ (\textbf{8.77$\times$ faster}) and \textbf{232.61\,ms} at $B{=}16$ (\textbf{9.04$\times$ faster}).
+\paragraph{High-bandwidth and 64-layer serving on a 96\,GiB Blackwell ($1.8$\,TB/s): 34M cached tokens.}
+Does code-space decoding still win on $1.8$\,TB/s memory ($6\times$ L4 bandwidth)? In \cref{tab:blackwell_batch}, fixed per-step codec matrix reads ($227$\,MB on 4B, $403$\,MB on 32B) add a small overhead at $B{=}1\text{--}3$, then amortize across the batch: on Qwen3-4B, \kvbits\ overtakes FlashDecoding \texttt{bf16} at $B{=}4$ ($196.0$ vs.\ $183.9$ tok/s), runs \textbf{1.44$\times$ faster} at \texttt{bf16}'s $B{=}19$ limit ($399.5$ vs.\ $277.6$ tok/s in $10.25$ vs.\ $97.84$\,GB), peaks at \textbf{583.0 tok/s} ($2.10\times$), and reaches an isolated limit of \textbf{$B{=}1{,}064$ simultaneous 32k sequences (34.05M cached tokens, 56.0$\times$ batch)} before OOM at $1{,}065$. On 64-layer Qwen3-32B, \texttt{bf16} ($8.39$\,GB cache/request) peaks at $B{=}4$ ($55.9$ tok/s, $99.20$\,GB; an 80\,GB GPU would OOM at $B{=}2$), whereas \kvbits\ saves $7.47$\,GB even at $B{=}1$, beats \texttt{bf16}'s peak by $B{=}5$ ($56.9$ tok/s in $66.95$\,GB), reaches \textbf{160.3 tok/s} at $B{=}320$ (\textbf{2.87$\times$ peak}), and scales to \textbf{$B{=}336$ simultaneous 32k sequences (10.75M tokens, 84$\times$ batch)}.
+
+\begin{table}[!ht]
+\centering
+\caption{\textbf{32k batched decode on one 96\,GiB RTX PRO 6000 Blackwell} ($1.8$\,TB/s GDDR7, \texttt{sm\_120}, CUDA graph incl.\ amortized 16-token encode). Qwen3-4B endpoint $B{=}1{,}064$ (OOM at $1{,}065$) confirmed in fresh processes.}
+\label{tab:blackwell_batch}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}l r r ccc ccc@{}}
+\toprule
+& & & \multicolumn{3}{c}{Exact \texttt{bf16} (FlashDecoding)} & \multicolumn{3}{c}{\textbf{\kvbits\ (2\,KB/tok, fused \texttt{sm\_120})}} \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+Model & $B$ & Cached tok & Latency (ms) & Throughput & VRAM & Latency (ms) & Throughput & VRAM \\
+\midrule
+\multirow{7}{*}{\textbf{Qwen3-4B} ($72\times$)}
+ & 1 & 32k & \textbf{12.34} & \textbf{81.0 tok/s} & 12.87 GB & 15.80 & 63.3 tok/s & \textbf{8.70 GB} \\
+ & 4 & 128k & 21.75 & 183.9 tok/s & 27.03 GB & \textbf{20.41} ($1.07\times$) & \textbf{196.0 tok/s} & \textbf{8.96 GB} \\
+ & 19 & 608k & 68.44 & 277.6 tok/s & 97.84 GB & \textbf{47.55} ($1.44\times$) & \textbf{399.5 tok/s} & \textbf{10.25 GB} \\
+ & 20 & 640k & OOM & -- & -- & \textbf{48.00} & \textbf{416.7 tok/s} & \textbf{10.34 GB} \\
+ & 128 & 4.10M & -- & -- & -- & \textbf{243.92} & \textbf{524.8 tok/s} & \textbf{19.55 GB} \\
+ & 1024 & 32.77M & -- & -- & -- & \textbf{1756.52} & \textbf{583.0 tok/s} & \textbf{95.98 GB} \\
+ & 1064 & 34.05M & -- & -- & -- & \textbf{1902.71} & \textbf{559.2 tok/s} & \textbf{99.39 GB} \\
+\midrule
+\multirow{6}{*}{\textbf{Qwen3-32B} ($128\times$)}
+ & 1 & 32k & \textbf{54.31} & \textbf{18.4 tok/s} & 74.02 GB & 63.25 & 15.8 tok/s & \textbf{66.55 GB} \\
+ & 4 & 128k & \textbf{71.57} & \textbf{55.9 tok/s} & 99.20 GB & 81.86 & 48.9 tok/s & \textbf{66.85 GB} \\
+ & 5 & 160k & OOM & -- & -- & \textbf{87.88} & \textbf{56.9 tok/s} & \textbf{66.95 GB} \\
+ & 32 & 1.02M & -- & -- & -- & \textbf{253.40} & \textbf{126.3 tok/s} & \textbf{69.73 GB} \\
+ & 320 & 10.24M & -- & -- & -- & \textbf{1996.57} & \textbf{160.3 tok/s} & \textbf{98.65 GB} \\
+ & 336 & 10.75M & -- & -- & -- & \textbf{2240.97} & \textbf{149.9 tok/s} & \textbf{100.26 GB} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Measurement protocol and why direct code-space attention matters.}
+All serving runs decode at position $32{,}000$ on populated caches, reporting the median of 20 L2-flushed CUDA Graph replays after warmup (including amortized 16-token block encoding for \kvbits; VRAM is live PyTorch allocation before capture, and capacity endpoints are verified by $+1$ sweeps and fresh-process repeats; simultaneous prefill can require more memory). Crucially, cross-layer compression alone does not yield speed: in \cref{fig:speed}(b), comparing 36-layer 32k attention against a cuBLAS materialize-then-attend baseline (PiedPiperKV style \citep{piedpiperkv2026}) at the \emph{exact same} 2\,KB/token footprint ($1{,}024$-dim shared \texttt{bf16} latent unpacked to $K_\ell, V_\ell$ per layer before FlashDecoding), reconstructing K/V takes $115.9$\,ms at $B{=}1$ and $2{,}102.7$\,ms at $B{=}16$, whereas attending directly to the 2\,KB codes takes \textbf{13.21\,ms} (\textbf{8.77$\times$ faster}) and \textbf{232.61\,ms} (\textbf{9.04$\times$ faster}).
 
 \begin{figure}[!ht]
 \centering
@@ -436,33 +531,7 @@ Cross-layer compression alone does not guarantee speed. In \cref{fig:speed}(b), 
 \label{fig:speed}
 \end{figure}
 
-\begin{table}[!ht]
-\centering
-\caption{\textbf{Qwen3-4B batched 32k decode on one 24 GB L4} (real model, CUDA graph; \kvbits\ includes amortized 16-token encode, $1.00\text{--}2.81$ ms/step). Exact \texttt{bf16} uses a mask-free static cache dispatching FlashDecoding.}
-\label{tab:batch}
-\small
-\begin{tabular}{@{}r r ccc ccc@{}}
-\toprule
-& & \multicolumn{3}{c}{Exact \texttt{bf16} (FlashDecoding)} & \multicolumn{3}{c}{\textbf{\kvbits\ (2\,KB/tok, $72\times$ raw / $56\times$ total)}} \\
-\cmidrule(lr){3-5}\cmidrule(lr){6-8}
-$B$ & Cached tok & Latency (ms) & Throughput & VRAM & Latency (ms) & Throughput & VRAM \\
-\midrule
-1 & 32k & 53.84 & 18.6 tok/s & 12.87 GB & \textbf{48.18} ($1.12\times$) & \textbf{20.8 tok/s} & \textbf{8.69 GB} \\
-2 & 64k & 72.90 & 27.4 tok/s & 17.59 GB & \textbf{59.13} ($1.23\times$) & \textbf{33.8 tok/s} & \textbf{8.78 GB} \\
-3 & 96k & 90.86 & 33.0 tok/s & 22.31 GB & \textbf{68.59} ($1.32\times$) & \textbf{43.7 tok/s} & \textbf{8.86 GB} \\
-4 & 128k & OOM & -- & -- & \textbf{77.03} & \textbf{51.9 tok/s} & \textbf{8.95 GB} \\
-8 & 256k & -- & -- & -- & \textbf{116.55} & \textbf{68.6 tok/s} & \textbf{9.29 GB} \\
-16 & 512k & -- & -- & -- & \textbf{196.18} & \textbf{81.6 tok/s} & \textbf{9.99 GB} \\
-32 & 1.024M & -- & -- & -- & \textbf{360.85} & \textbf{88.7 tok/s} & \textbf{11.38 GB} \\
-64 & 2.048M & -- & -- & -- & \textbf{671.19} & \textbf{95.4 tok/s} & \textbf{14.10 GB} \\
-96 & 3.072M & -- & -- & -- & \textbf{980.92} & \textbf{97.9 tok/s} & \textbf{16.83 GB} \\
-169 & 5.408M & -- & -- & -- & \textbf{1762.62} & \textbf{95.9 tok/s} & \textbf{23.02 GB} \\
-170 & 5.44M & -- & -- & -- & OOM & -- & -- \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{Free-Running Generation and Capacity Baselines on Qwen3-0.6B}
+\subsection{Closed-Loop Multi-Span Generation and Per-Layer Baselines}
 \label{sec:qwen06b}
 
 To stress-test multi-token generation directly, we run a held-out 32k free-running copy benchmark on Qwen3-0.6B-Base ($56\times$ raw, $45.7\times$ total; 40 prompts, 120 unseen arXiv spans per phase, plus 20 open-text continuations). In \textbf{Phase A}, the model must freely copy a 48-token span planted deep inside the 32k prompt. In \textbf{Phase B}, the model reads new spans through its own compressed cache past position $32{,}000$ and recalls them once they leave the exact window. We report normalized edit similarity ($1 - d_{\mathrm{edit}}/48$), the fraction of \texttt{bf16}'s gain over the exact window preserved ($\mathrm{Kept}$), open-text KL to \texttt{bf16} (with its ratio to the window-only KL), and on paired 32k copy probes: \textbf{Prefix/48} (tokens matched before the first wrong token), \textbf{Slips/100} (first-mismatch rate per 100 generated tokens across spans), and \textbf{filler KL} (KL to \texttt{bf16} on non-copied text).
@@ -491,120 +560,6 @@ Frozen W (dense 4k, MSE) & 30.9 & 2.11 GB & 0.523 / 18\% / 0.54\phantom{0} & 0.5
 \paragraph{Why per-layer methods cannot reach 2\,KB/token.}
 Even before KL healing, on 80 held-out 32k arXiv copy prompts (measuring $\mathrm{Lost}$, the fraction of retrieval NLL lost relative to \texttt{bf16}), our shared code ($2.5$\,KB/token total at 32k including the 132 exact sink/window tokens) loses only $\mathrm{Lost} = 0.078$ (32k PPL $10.90$ vs.\ $10.30$ exact). In the same whitened frame, per-layer baselines fall far short. Product quantization \citep{jegou2011pq,zhang2024pqcache} collapses even at $8.5$\,KB/token ($\mathrm{Lost} = 0.97$) because k-means centroids shrink fine key details. StreamingLLM at matched $2.5$\,KB/token loses $\mathrm{Lost} = 0.94$. Lexico-style sparse coding \citep{kim2024lexico} still loses $0.38$ at $9.4$\,KB/token ($3.75\times$ our total bytes), and KIVI-2 matches our retrieval only at $21.9$\,KB/token ($8.7\times$ our total bytes, $\mathrm{Lost} = 0.103$).
 
-\subsection{Cross-Architecture Scaling: Meta-Llama-3.1-8B-Instruct}
-\label{sec:llama}
-
-Does the 2\,KB token generalize beyond Qwen3? We test \textbf{Meta-Llama-3.1-8B-Instruct} \citep{dubey2024llama3}, which differs in two key ways: it has no QK-norm and uses piecewise Llama-3 RoPE frequencies. Keeping the exact same cyclic-sector setup ($r{=}4{,}096$, $r_{\mathrm{layer}}{=}1{,}536$, $g{=}256$) compresses each token $64\times$ raw to 2\,KB, while the folded codec takes only \textbf{403.4\,MB ($2.5\%$ of model weights)}, paid back after $3{,}075$ tokens. Notably, KL healing converges even lower than on Qwen3-4B ($0.0259$ repeat KL, $0.0376$ filler KL after $3{,}600$ steps), suggesting that larger models have at least as much cross-layer redundancy.
-
-\paragraph{Accuracy and serving throughput.}
-On LongBench, the fused decoder retains \textbf{98.83\%} of the \texttt{bf16} score (58.39 vs.\ 59.08 across 400 prompts truncated at 24,000 tokens). SnapKV scores 57.24. At 32k on RULER it scores 85.0\% vs.\ 82.5\% for \texttt{bf16}, with 100\% on all three needle tasks. At 32k on one L4 (\cref{tab:llama_batch}), \texttt{bf16} fits one request at 13.0 tok/s. \kvbits\ reaches 102.0 tok/s at $B=75$ (7.84$\times$ peak throughput). At the largest successful batch of 79 requests, it holds 2.528M tokens, uses 23.14\,GB before capture, and decodes at 100.8 tok/s (101.2 tok/s in an isolated repeat). Batch 80 runs out of memory.
-
-\begin{table}[!ht]
-\centering
-\caption{\textbf{Meta-Llama-3.1-8B-Instruct accuracy at 2\,KB/token ($64\times$ raw compression, 2.5\% codec overhead):} official 8-task LongBench ($400$ prompts/arm) and 32k free-running RULER ($40$ prompts/arm).}
-\label{tab:llama_acc}
-\footnotesize
-\setlength{\tabcolsep}{3.2pt}
-\begin{tabular}{@{}l cccccccc c cccc c@{}}
-\toprule
-& \multicolumn{9}{c}{Official 8-task LongBench} & \multicolumn{5}{c}{32k RULER} \\
-\cmidrule(lr){2-10}\cmidrule(lr){11-15}
-Method & Qasp & MFQA & Hotp & 2Wiki & Triv & PassR & GovR & LCC & \textbf{Avg} & S & MK & MV & VT & \textbf{Mean} \\
-\midrule
-Exact \texttt{bf16} & 46.74 & 58.93 & 59.75 & 45.72 & 89.75 & 100.0 & 18.50 & 53.25 & \textbf{59.08} & 100 & 100 & 100 & 30 & \textbf{82.5\%} \\
-SnapKV ($500$ tok, orthog.) & 40.83 & 58.08 & 58.82 & 43.82 & 89.79 & 100.0 & 14.81 & 51.74 & 57.24 & -- & -- & -- & -- & -- \\
-\textbf{\kvbits\ (64$\times$)} & \textbf{43.57} & \textbf{56.61} & \textbf{59.75} & \textbf{43.26} & \textbf{89.84} & \textbf{100.0} & \textbf{17.62} & \textbf{56.46} & \textbf{58.39} & \textbf{100} & \textbf{100} & \textbf{100} & \textbf{40} & \textbf{85.0\%} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{table}[!ht]
-\centering
-\caption{\textbf{Meta-Llama-3.1-8B-Instruct batched 32k decode on one 24\,GB L4} (real model, CUDA graph; \kvbits\ includes amortized 16-token encode, $0.73\text{--}1.11$\,ms/step). \texttt{bf16} runs out of memory at $B{=}2$ and \kvbits\ at $B{=}80$.}
-\label{tab:llama_batch}
-\footnotesize
-\begin{tabular}{@{}r r ccc ccc@{}}
-\toprule
-& & \multicolumn{3}{c}{Exact \texttt{bf16} (FlashDecoding)} & \multicolumn{3}{c}{\textbf{\kvbits\ (2\,KB/tok, $64\times$ raw, 2.5\% codec)}} \\
-\cmidrule(lr){3-5}\cmidrule(lr){6-8}
-$B$ & Cached tok & Latency (ms) & Throughput & VRAM & Latency (ms) & Throughput & VRAM \\
-\midrule
-1 & 32k & 76.85 & 13.0 tok/s & 20.36 GB & \textbf{72.20} ($1.06\times$) & \textbf{13.8 tok/s} & \textbf{16.65 GB} \\
-2 & 64k & OOM & -- & -- & \textbf{83.79} & \textbf{23.9 tok/s} & \textbf{16.74 GB} \\
-3 & 96k & -- & -- & -- & \textbf{91.43} & \textbf{32.8 tok/s} & \textbf{16.82 GB} \\
-4 & 128k & -- & -- & -- & \textbf{99.22} & \textbf{40.3 tok/s} & \textbf{16.90 GB} \\
-8 & 256k & -- & -- & -- & \textbf{134.94} & \textbf{59.3 tok/s} & \textbf{17.24 GB} \\
-16 & 512k & -- & -- & -- & \textbf{207.04} & \textbf{77.3 tok/s} & \textbf{17.92 GB} \\
-32 & 1.024M & -- & -- & -- & \textbf{360.50} & \textbf{88.8 tok/s} & \textbf{19.27 GB} \\
-64 & 2.048M & -- & -- & -- & \textbf{641.38} & \textbf{99.8 tok/s} & \textbf{21.93 GB} \\
-75 & 2.4M & -- & -- & -- & \textbf{735.28} & \textbf{102.0 tok/s} & \textbf{22.83 GB} \\
-79 & 2.528M & -- & -- & -- & \textbf{783.35} & \textbf{100.8 tok/s} & \textbf{23.14 GB} \\
-80 & 2.56M & -- & -- & -- & OOM & -- & -- \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{Depth and Bandwidth Scaling: 64-Layer Qwen3-32B (\texorpdfstring{128$\times$}{128x}) and 96\,GiB Blackwell}
-\label{sec:blackwell32b}
-
-Two natural scaling questions remain: (1) does a fixed 2\,KB/token code still hold when model depth nearly doubles to $64$ layers (\textbf{128$\times$ raw compression}, $0.125$ bits per KV scalar), and (2) does direct code-space decoding still outperform FlashDecoding \texttt{bf16} on high-bandwidth $1.8$\,TB/s memory ($6\times$ the L4's $300$\,GB/s)? We answer both on a single 96\,GiB ($102.0$\,GB) NVIDIA RTX PRO 6000 Blackwell GPU (\texttt{sm\_120}).
-
-\paragraph{64-layer Qwen3-32B accuracy at 128$\times$ compression.}
-Keeping the exact same 2\,KB token geometry ($r{=}4{,}096$, $r_{\mathrm{layer}}{=}1{,}536$, $g{=}256$) compresses Qwen3-32B's $262{,}144$\,B/token cache by \textbf{128$\times$}, while the folded codec occupies only \textbf{806.8\,MB ($1.23\%$ of the $65.5$\,GB model weights)}, paid back after $3{,}102$ cached tokens of a single prompt. Despite packing $64$ layers into 2\,KB, 3,600-step KL healing ($2.3$\,h) converges smoothly from $1.303$ to \textbf{0.0350} repeat-copy KL ($0.0790$ filler KL). On official 8-task LongBench (\cref{tab:qwen32b_acc}, $400$ prompts/arm, non-thinking mode), \kvbits\ scores \textbf{49.62 vs.\ 49.33} (\textbf{100.59\%} of exact \texttt{bf16}), with $100\%$ on passage retrieval.\footnote{Raw non-chat LCC prompts elicit markdown code fences from the 32B hybrid model in both arms equally.} On 32k free-running RULER ($40$ prompts/arm), both \kvbits\ and exact \texttt{bf16} achieve \textbf{100.0\% across all four tasks}---including 10/10 on 5-hop variable tracking---while \kvbits\ finishes the end-to-end evaluation \textbf{1.86$\times$ faster} ($426$ vs.\ $792$\,s). Thus, cross-layer KV redundancy grows roughly proportionally with depth: doubling layers from $32$ to $64$ doubles raw compression to $128\times$ at a constant 2\,KB/token footprint without losing retrieval or QA accuracy.
-
-\begin{table}[!ht]
-\centering
-\caption{\textbf{Qwen3-32B (64 layers) accuracy at 2\,KB/token ($128\times$ raw compression, 1.23\% codec overhead):} official 8-task LongBench ($400$ prompts/arm) and 32k free-running RULER ($40$ prompts/arm).}
-\label{tab:qwen32b_acc}
-\footnotesize
-\setlength{\tabcolsep}{3.0pt}
-\begin{tabular}{@{}l cccccccc c cccc c@{}}
-\toprule
-& \multicolumn{9}{c}{Official 8-task LongBench} & \multicolumn{5}{c}{32k RULER} \\
-\cmidrule(lr){2-10}\cmidrule(lr){11-15}
-Method & Qasp & MFQA & Hotp & 2Wiki & Triv & PassR & GovR & LCC & \textbf{Avg} & S & MK & MV & VT & \textbf{Mean} \\
-\midrule
-Exact \texttt{bf16} ($1\times$) & 44.33 & 50.31 & 63.40 & 52.04 & 53.75 & 100.0 & 15.77 & 15.03 & 49.33 & 100 & 100 & 100 & 100 & \textbf{100.0\%} \\
-\textbf{\kvbits\ (128$\times$)} & \textbf{44.06} & \textbf{53.25} & \textbf{63.72} & \textbf{49.59} & \textbf{56.83} & \textbf{100.0} & \textbf{15.75} & \textbf{13.79} & \textbf{49.62} & \textbf{100} & \textbf{100} & \textbf{100} & \textbf{100} & \textbf{100.0\%} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\paragraph{Serving throughput and 34M-token capacity on 96\,GiB Blackwell ($1.8$\,TB/s).}
-\cref{tab:blackwell_batch} evaluates 32k batched decode on the 96\,GiB Blackwell card. At $1.8$\,TB/s bandwidth, fixed per-step codec matrix reads ($227$\,MB on 4B, $403$\,MB on 32B) add a small overhead at $B{=}1\text{--}3$, then amortize across the batch: on Qwen3-4B, \kvbits\ overtakes FlashDecoding \texttt{bf16} at $B{=}4$ ($196.0$ vs.\ $183.9$ tok/s), runs \textbf{1.44$\times$ faster} at \texttt{bf16}'s $B{=}19$ ceiling ($399.5$ vs.\ $277.6$ tok/s in $10.25$ vs.\ $97.84$\,GB), peaks at \textbf{583.0 tok/s} ($2.10\times$), and reaches an isolated limit of \textbf{$B{=}1{,}064$ simultaneous 32k sequences (34.05M cached tokens, 56.0$\times$ batch)} before OOM at $1{,}065$. On Qwen3-32B, \texttt{bf16} ($8.39$\,GB cache/request) peaks at $B{=}4$ ($55.9$ tok/s, $99.20$\,GB; note that an 80\,GB GPU would OOM at $B{=}2$), whereas \kvbits\ saves $7.47$\,GB even at $B{=}1$, surpasses \texttt{bf16}'s peak by $B{=}5$ ($56.9$ tok/s in $66.95$\,GB), reaches \textbf{160.3 tok/s} at $B{=}320$ (\textbf{2.87$\times$ peak}), and scales to \textbf{$B{=}336$ simultaneous 32k sequences (10.75M tokens, 84$\times$ batch)}.
-
-\begin{table}[!ht]
-\centering
-\caption{\textbf{32k batched decode on one 96\,GiB RTX PRO 6000 Blackwell} ($1.8$\,TB/s GDDR7, \texttt{sm\_120}, CUDA graph incl.\ amortized 16-token encode). Qwen3-4B endpoint $B{=}1{,}064$ (OOM at $1{,}065$) confirmed in fresh processes.}
-\label{tab:blackwell_batch}
-\footnotesize
-\setlength{\tabcolsep}{3.8pt}
-\begin{tabular}{@{}l r r ccc ccc@{}}
-\toprule
-& & & \multicolumn{3}{c}{Exact \texttt{bf16} (FlashDecoding)} & \multicolumn{3}{c}{\textbf{\kvbits\ (2\,KB/tok, fused \texttt{sm\_120})}} \\
-\cmidrule(lr){4-6}\cmidrule(lr){7-9}
-Model & $B$ & Cached tok & Latency (ms) & Throughput & VRAM & Latency (ms) & Throughput & VRAM \\
-\midrule
-\multirow{7}{*}{\textbf{Qwen3-4B} ($72\times$)}
- & 1 & 32k & \textbf{12.34} & \textbf{81.0 tok/s} & 12.87 GB & 15.80 & 63.3 tok/s & \textbf{8.70 GB} \\
- & 4 & 128k & 21.75 & 183.9 tok/s & 27.03 GB & \textbf{20.41} ($1.07\times$) & \textbf{196.0 tok/s} & \textbf{8.96 GB} \\
- & 19 & 608k & 68.44 & 277.6 tok/s & 97.84 GB & \textbf{47.55} ($1.44\times$) & \textbf{399.5 tok/s} & \textbf{10.25 GB} \\
- & 20 & 640k & OOM & -- & -- & \textbf{48.00} & \textbf{416.7 tok/s} & \textbf{10.34 GB} \\
- & 128 & 4.10M & -- & -- & -- & \textbf{243.92} & \textbf{524.8 tok/s} & \textbf{19.55 GB} \\
- & 1024 & 32.77M & -- & -- & -- & \textbf{1756.52} & \textbf{583.0 tok/s} & \textbf{95.98 GB} \\
- & 1064 & 34.05M & -- & -- & -- & \textbf{1902.71} & \textbf{559.2 tok/s} & \textbf{99.39 GB} \\
-\midrule
-\multirow{6}{*}{\textbf{Qwen3-32B} ($128\times$)}
- & 1 & 32k & \textbf{54.31} & \textbf{18.4 tok/s} & 74.02 GB & 63.25 & 15.8 tok/s & \textbf{66.55 GB} \\
- & 4 & 128k & \textbf{71.57} & \textbf{55.9 tok/s} & 99.20 GB & 81.86 & 48.9 tok/s & \textbf{66.85 GB} \\
- & 5 & 160k & OOM & -- & -- & \textbf{87.88} & \textbf{56.9 tok/s} & \textbf{66.95 GB} \\
- & 32 & 1.02M & -- & -- & -- & \textbf{253.40} & \textbf{126.3 tok/s} & \textbf{69.73 GB} \\
- & 320 & 10.24M & -- & -- & -- & \textbf{1996.57} & \textbf{160.3 tok/s} & \textbf{98.65 GB} \\
- & 336 & 10.75M & -- & -- & -- & \textbf{2240.97} & \textbf{149.9 tok/s} & \textbf{100.26 GB} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
 % =============================================================================
 \section{Analysis and Ablations}
 \label{sec:ablations}
@@ -612,7 +567,7 @@ Model & $B$ & Cached tok & Latency (ms) & Throughput & VRAM & Latency (ms) & Thr
 \subsection{Bit-Width Bracketing: Why \texttt{int4} Is the Sweet Spot}
 \label{sec:ablation_bits}
 
-Can we compress further by storing 2-bit or binary ($\pm 1$) codes? \cref{tab:bits} compares \texttt{int1} ($M{=}2$), \texttt{int2} ($M{=}4$), and \texttt{int4} ($M{=}16$) under the same 600-step healing recipe at fixed code width ($r{=}4{,}096$, $r_{\mathrm{layer}}{=}1{,}536$, $g{=}256$). Dropping below \texttt{int4} hits a sharp retrieval cliff. Moving to \texttt{int2} increases 32k copy slips $5.7\times$ and drops perfect spans from $57\%$ to $5\%$. Moving to \texttt{int1} increases slips $20\times$ with $0\%$ perfect spans. At \texttt{int4}, a shared code already operates at $0.22\text{--}0.29$ bits per KV scalar, right at the rate-distortion knee for preserving 32k post-RoPE keys across all layers.
+Can we compress further by storing 2-bit or binary ($\pm 1$) codes? \cref{tab:bits} compares \texttt{int1} ($M{=}2$), \texttt{int2} ($M{=}4$), and \texttt{int4} ($M{=}16$) under the same 600-step healing recipe at fixed code width ($r{=}4{,}096$, $r_{\mathrm{layer}}{=}1{,}536$, $g{=}256$). Dropping below \texttt{int4} hits a sharp retrieval cliff. Moving to \texttt{int2} increases 32k copy slips $5.7\times$ and drops perfect spans from $57\%$ to $5\%$. Moving to \texttt{int1} increases slips $20\times$ with $0\%$ perfect spans. At \texttt{int4}, a shared code already operates at $0.125\text{--}0.29$ bits per KV scalar, right at the rate-distortion knee for preserving 32k post-RoPE keys across all layers.
 
 Going in the opposite direction also loses. At a matched $1{,}024$ B/token budget, $2{,}048$ \texttt{int4} variables strongly beat $1{,}024$ \texttt{int8} variables on 4k copy ($0.68$ vs.\ $0.48$ similarity) and perplexity ($12.95$ vs.\ $13.32$). Above 4 bits, adding more directions matters more than finer precision. Keeping the byte budget fixed with \texttt{int1} instead would expand $(E, D)$ and decode projections by $4\times$. Thus \texttt{int4} is cleanly bracketed on both sides ($\texttt{int1} < \texttt{int2} \ll \texttt{int4} > \texttt{int8}$).
 
@@ -676,7 +631,7 @@ Dense (4,096) & 4,096 B/tok & 19.48 ms & 0.75$\times$ & 71.32 ms & 0.80$\times$ 
 On 60 paired 32k DEV prompts (Qwen3-0.6B), removing repeat-copy supervision raises 600-step slips/100 from $1.50$ to $1.93$ (compared to $3.03$ for frozen MSE and $0.43$ for \texttt{bf16}). Training longer ($1{,}800$ steps) with global+band sharding and position jumps lowers slips to $0.71$.
 
 \paragraph{Position-horizon boundary effect.}
-Early runs showed a sharp drop between Phase A ($0.925$ similarity) and Phase B ($0.662$ similarity at positions $32{,}000\text{--}32{,}192$). This turned out to be a position-boundary effect rather than closed-loop drift. Moving the exact same prefill spans back to position $30{,}000$ raised perfect recall from $25\%$ to $58\%$, because training with $S_{\mathrm{pos}}{=}32{,}768$ never placed repeat sources above position $30{,}720$. Extending $S_{\mathrm{pos}}$ to $36{,}864$ for $400$ extra steps raised Phase B perfect recall from $28\%$ to $61\%$ ($0.828$ similarity), so we used $S_{\mathrm{pos}}{=}36{,}864$ from step 0 on Qwen3-4B and Llama-3.1-8B.
+Early runs showed a sharp drop between Phase A ($0.925$ similarity) and Phase B ($0.662$ similarity at positions $32{,}000\text{--}32{,}192$). This turned out to be a position-boundary effect rather than closed-loop drift. Moving the exact same prefill spans back to position $30{,}000$ raised perfect recall from $25\%$ to $58\%$, because training with $S_{\mathrm{pos}}{=}32{,}768$ never placed repeat sources above position $30{,}720$. Extending $S_{\mathrm{pos}}$ to $36{,}864$ for $400$ extra steps raised Phase B perfect recall from $28\%$ to $61\%$ ($0.828$ similarity), so we used $S_{\mathrm{pos}}{=}36{,}864$ from step 0 on all 4B--32B models.
 
 % =============================================================================
 \section{Related Work}
