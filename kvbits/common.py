@@ -59,7 +59,7 @@ def gpu_lock(shared: bool = False) -> Iterator[float]:
 
 def load_model() -> tuple[Qwen2ForCausalLM, PreTrainedTokenizerBase]:
     tok = AutoTokenizer.from_pretrained(MODEL)
-    model = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16, attn_implementation="sdpa").eval().requires_grad_(False)
+    model = AutoModelForCausalLM.from_pretrained(MODEL, dtype=torch.bfloat16, attn_implementation="sdpa", low_cpu_mem_usage=True).eval().requires_grad_(False)
     for attempt in range(60):
         # why: the flock orders GPU work, not memory; another session's process may hold the memory between its locked stretches
         try:

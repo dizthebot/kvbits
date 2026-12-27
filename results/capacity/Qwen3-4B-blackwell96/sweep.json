@@ -1,0 +1,134 @@
+{
+ "model": "Qwen/Qwen3-4B",
+ "S": 32000,
+ "pair": "sector1536_long",
+ "bf16": {},
+ "kvbits": {
+  "1035": {
+   "mem_GB": 96.92,
+   "peak_allocated_GB": 98.417
+  },
+  "1036": {
+   "mem_GB": 97.0,
+   "peak_allocated_GB": 98.504
+  },
+  "1037": {
+   "mem_GB": 97.09,
+   "peak_allocated_GB": 98.591
+  },
+  "1038": {
+   "mem_GB": 97.17,
+   "peak_allocated_GB": 98.678
+  },
+  "1039": {
+   "mem_GB": 97.26,
+   "peak_allocated_GB": 98.764
+  },
+  "1040": {
+   "mem_GB": 97.34,
+   "peak_allocated_GB": 98.851
+  },
+  "1041": {
+   "mem_GB": 97.43,
+   "peak_allocated_GB": 98.938
+  },
+  "1042": {
+   "mem_GB": 97.51,
+   "peak_allocated_GB": 99.025
+  },
+  "1043": {
+   "mem_GB": 97.6,
+   "peak_allocated_GB": 99.111
+  },
+  "1044": {
+   "mem_GB": 97.68,
+   "peak_allocated_GB": 99.198
+  },
+  "1045": {
+   "mem_GB": 97.77,
+   "peak_allocated_GB": 99.285
+  },
+  "1046": {
+   "mem_GB": 97.85,
+   "peak_allocated_GB": 99.372
+  },
+  "1047": {
+   "mem_GB": 97.94,
+   "peak_allocated_GB": 99.459
+  },
+  "1048": {
+   "mem_GB": 98.03,
+   "peak_allocated_GB": 99.545
+  },
+  "1049": {
+   "mem_GB": 98.11,
+   "peak_allocated_GB": 99.632
+  },
+  "1050": {
+   "mem_GB": 98.2,
+   "peak_allocated_GB": 99.719
+  },
+  "1051": {
+   "mem_GB": 98.28,
+   "peak_allocated_GB": 99.806
+  },
+  "1052": {
+   "mem_GB": 98.37,
+   "peak_allocated_GB": 99.892
+  },
+  "1053": {
+   "mem_GB": 98.45,
+   "peak_allocated_GB": 99.979
+  },
+  "1054": {
+   "mem_GB": 98.54,
+   "peak_allocated_GB": 100.066
+  },
+  "1055": {
+   "mem_GB": 98.62,
+   "peak_allocated_GB": 100.153
+  },
+  "1056": {
+   "mem_GB": 98.71,
+   "peak_allocated_GB": 100.24
+  },
+  "1057": {
+   "mem_GB": 98.79,
+   "peak_allocated_GB": 100.326
+  },
+  "1058": {
+   "mem_GB": 98.88,
+   "peak_allocated_GB": 100.413
+  },
+  "1059": {
+   "mem_GB": 98.96,
+   "peak_allocated_GB": 100.5
+  },
+  "1060": {
+   "mem_GB": 99.05,
+   "peak_allocated_GB": 100.587
+  },
+  "1061": {
+   "mem_GB": 99.13,
+   "peak_allocated_GB": 100.673
+  },
+  "1062": {
+   "mem_GB": 99.22,
+   "peak_allocated_GB": 100.76
+  },
+  "1063": {
+   "mem_GB": 99.31,
+   "peak_allocated_GB": 100.847
+  },
+  "1064": {
+   "mem_GB": 99.39,
+   "peak_allocated_GB": 100.934
+  },
+  "1065": {
+   "oom": "OOM",
+   "stage": "capture and decode"
+  }
+ },
+ "decoder": "online_cuda",
+ "probe": true
+}

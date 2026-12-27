@@ -1,0 +1,189 @@
+{
+ "model": "Qwen/Qwen3-32B",
+ "S": 32000,
+ "pair": "sector1536_long",
+ "bf16": {
+  "1": {
+   "ms": 54.31,
+   "tok_s": 18.4,
+   "mem_GB": 74.02
+  },
+  "2": {
+   "ms": 61.11,
+   "tok_s": 32.7,
+   "mem_GB": 82.41
+  },
+  "3": {
+   "ms": 65.83,
+   "tok_s": 45.6,
+   "mem_GB": 90.8
+  },
+  "4": {
+   "ms": 71.57,
+   "tok_s": 55.9,
+   "mem_GB": 99.2
+  },
+  "5": {
+   "oom": "OOM"
+  }
+ },
+ "kvbits": {
+  "1": {
+   "graph_ms": 62.48,
+   "enc_amort_ms": 0.76,
+   "total_ms": 63.25,
+   "tok_s": 15.8,
+   "mem_GB": 66.55,
+   "peak_allocated_GB": 66.586
+  },
+  "2": {
+   "graph_ms": 68.87,
+   "enc_amort_ms": 0.75,
+   "total_ms": 69.62,
+   "tok_s": 28.7,
+   "mem_GB": 66.65,
+   "peak_allocated_GB": 66.689
+  },
+  "3": {
+   "graph_ms": 74.51,
+   "enc_amort_ms": 0.76,
+   "total_ms": 75.27,
+   "tok_s": 39.9,
+   "mem_GB": 66.75,
+   "peak_allocated_GB": 66.79
+  },
+  "4": {
+   "graph_ms": 81.1,
+   "enc_amort_ms": 0.76,
+   "total_ms": 81.86,
+   "tok_s": 48.9,
+   "mem_GB": 66.85,
+   "peak_allocated_GB": 66.892
+  },
+  "5": {
+   "graph_ms": 87.13,
+   "enc_amort_ms": 0.75,
+   "total_ms": 87.88,
+   "tok_s": 56.9,
+   "mem_GB": 66.95,
+   "peak_allocated_GB": 66.994
+  },
+  "8": {
+   "graph_ms": 106.71,
+   "enc_amort_ms": 0.74,
+   "total_ms": 107.45,
+   "tok_s": 74.5,
+   "mem_GB": 67.27,
+   "peak_allocated_GB": 67.317
+  },
+  "16": {
+   "graph_ms": 158.27,
+   "enc_amort_ms": 0.75,
+   "total_ms": 159.02,
+   "tok_s": 100.6,
+   "mem_GB": 68.09,
+   "peak_allocated_GB": 68.149
+  },
+  "32": {
+   "graph_ms": 252.65,
+   "enc_amort_ms": 0.75,
+   "total_ms": 253.4,
+   "tok_s": 126.3,
+   "mem_GB": 69.73,
+   "peak_allocated_GB": 69.819
+  },
+  "64": {
+   "graph_ms": 467.38,
+   "enc_amort_ms": 0.74,
+   "total_ms": 468.12,
+   "tok_s": 136.7,
+   "mem_GB": 72.9,
+   "peak_allocated_GB": 73.045
+  },
+  "96": {
+   "graph_ms": 692.23,
+   "enc_amort_ms": 0.75,
+   "total_ms": 692.98,
+   "tok_s": 138.5,
+   "mem_GB": 76.17,
+   "peak_allocated_GB": 76.371
+  },
+  "128": {
+   "graph_ms": 882.19,
+   "enc_amort_ms": 0.76,
+   "total_ms": 882.94,
+   "tok_s": 145.0,
+   "mem_GB": 79.32,
+   "peak_allocated_GB": 79.572
+  },
+  "160": {
+   "graph_ms": 1142.81,
+   "enc_amort_ms": 0.75,
+   "total_ms": 1143.57,
+   "tok_s": 139.9,
+   "mem_GB": 82.54,
+   "peak_allocated_GB": 82.848
+  },
+  "192": {
+   "graph_ms": 1404.39,
+   "enc_amort_ms": 0.86,
+   "total_ms": 1405.25,
+   "tok_s": 136.6,
+   "mem_GB": 85.76,
+   "peak_allocated_GB": 86.125
+  },
+  "224": {
+   "graph_ms": 1444.35,
+   "enc_amort_ms": 1.01,
+   "total_ms": 1445.36,
+   "tok_s": 155.0,
+   "mem_GB": 88.98,
+   "peak_allocated_GB": 89.401
+  },
+  "256": {
+   "graph_ms": 1699.68,
+   "enc_amort_ms": 1.12,
+   "total_ms": 1700.8,
+   "tok_s": 150.5,
+   "mem_GB": 92.2,
+   "peak_allocated_GB": 92.678
+  },
+  "288": {
+   "graph_ms": 1957.62,
+   "enc_amort_ms": 1.24,
+   "total_ms": 1958.86,
+   "tok_s": 147.0,
+   "mem_GB": 95.42,
+   "peak_allocated_GB": 95.954
+  },
+  "304": {
+   "graph_ms": 1974.77,
+   "enc_amort_ms": 1.29,
+   "total_ms": 1976.06,
+   "tok_s": 153.8,
+   "mem_GB": 97.04,
+   "peak_allocated_GB": 97.592
+  },
+  "320": {
+   "graph_ms": 1995.21,
+   "enc_amort_ms": 1.36,
+   "total_ms": 1996.57,
+   "tok_s": 160.3,
+   "mem_GB": 98.65,
+   "peak_allocated_GB": 99.23
+  },
+  "336": {
+   "graph_ms": 2239.56,
+   "enc_amort_ms": 1.41,
+   "total_ms": 2240.97,
+   "tok_s": 149.9,
+   "mem_GB": 100.26,
+   "peak_allocated_GB": 100.869
+  },
+  "352": {
+   "oom": "OOM",
+   "stage": "allocation"
+  }
+ },
+ "decoder": "online_cuda"
+}

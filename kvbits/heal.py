@@ -385,7 +385,8 @@ def python_tokens(tok, n: int) -> torch.Tensor:  # type: ignore[no-untyped-def]
     # why: the installed packages' own source files, at most 4,096 tokens of each, in the order of their paths' hashes
     path = os.path.join(CACHE, f"python_{n}.npy")
     if not os.path.exists(path):
-        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".venv", "lib")
+        repo_venv = os.path.join(_REPO, ".venv", "lib")
+        root = repo_venv if os.path.isdir(repo_venv) else os.path.join(sys.prefix, "lib")
         files = sorted(glob.glob(os.path.join(root, "**", "*.py"), recursive=True), key=lambda f: hashlib.sha1(os.path.relpath(f, root).encode()).hexdigest())
         ids: list[int] = []
         seen: set[str] = set()
