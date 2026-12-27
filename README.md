@@ -5,7 +5,7 @@
 <h1 align="center">KVBits: The 2KB Token</h1>
 
 <p align="center">
-  <strong>Up to 128× smaller LLM KV caches. Faster than <code>bf16</code> and 98.8–100.6% lossless.</strong><br />
+  <strong>Up to 128× smaller LLM KV caches (256× with SnapKV). Faster than <code>bf16</code> and 98.8–101.0% lossless.</strong><br />
   Up to 169 simultaneous 32k contexts on a 24 GB L4 — and 1,064 (34.05M tokens) on a 96 GiB Blackwell GPU.
 </p>
 
@@ -40,8 +40,11 @@ Long-context LLM inference is bottlenecked by the KV cache. Storing one token's 
 | **Llama-3.1-8B** (32L) | Exact `bf16` | 131.1 KB (1×) | 46.74 | 58.93 | 59.75 | 45.72 | 89.75 | 100.0 | 18.50 | 53.25 | 59.08 (100%) | 82.5% |
 | | SnapKV (500 tok) | 2.05 KB (64×) | 40.83 | 58.08 | 58.82 | 43.82 | 89.79 | 100.0 | 14.81 | 51.74 | 57.24 (96.89%) | — |
 | | **KVBits (2 KB/tok)** | **2.05 KB (64×)** | **43.57** | **56.61** | **59.75** | **43.26** | **89.84** | **100.0** | **17.62** | **56.46** | **58.39 (98.83%)** | **85.0% (100% NIAH)** |
+| | **KVBits + SnapKV (50%)** | **1.02 KB (128×)** | **45.00** | **56.69** | **59.75** | **43.26** | **89.77** | **100.0** | **16.83** | **56.44** | **58.47 (98.97%)** | — |
 | **Qwen3-32B** (64L) | Exact `bf16` | 262.1 KB (1×) | 44.33 | 50.31 | 63.40 | 52.04 | 53.75 | 100.0 | 15.77 | 15.03 | 49.33 (100%) | 100.0% |
+| | SnapKV (250 tok) | 2.05 KB (128×) | 37.48 | 51.13 | 61.83 | 48.88 | 54.42 | 100.0 | 13.19 | 14.05 | 47.62 (96.53%) | — |
 | | **KVBits (2 KB/tok)** | **2.05 KB (128×)** | **44.06** | **53.25** | **63.72** | **49.59** | **56.83** | **100.0** | **15.75** | **13.79** | **49.62 (100.59%)** | **100.0% (100% all 4)** |
+| | **KVBits + SnapKV (50%)** | **1.02 KB (256×)** | **44.07** | **53.45** | **63.66** | **50.75** | **56.83** | **100.0** | **15.55** | **14.17** | **49.81 (100.97%)** | — |
 
 *†Following official LongBench, `TriviaQA` and `LCC` run in untemplated completion mode (`use_chat=False`), omitting Qwen3's `<think></think>` non-thinking prefix; on RL-post-trained Qwen3-32B this often elicits `<think>` or code fences on line 1 in both `bf16` and `KVBits` equally (across the 6 chat-templated tasks, Qwen3-32B rises from `52.85` on 4B to `54.31` `bf16` / **`54.40` `KVBits`**).*
 
