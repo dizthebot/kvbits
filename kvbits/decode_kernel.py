@@ -647,8 +647,8 @@ class Decoder:
         oc = oc + coded_mass[:, :, None] * ly.cV_f[self.heads][None, :, :]
         return oc, mt, inv_lt, coded_mass
 
-    def __call__(self, q: torch.Tensor, ly: Layer, Zp: torch.Tensor, t_lo: int, t_hi: int, kx: torch.Tensor, vx: torch.Tensor,
-                 z_bar: torch.Tensor | None = None) -> torch.Tensor:
+    def _forward(self, q: torch.Tensor, ly: Layer, Zp: torch.Tensor, t_lo: int, t_hi: int, kx: torch.Tensor, vx: torch.Tensor,
+                 z_bar: torch.Tensor | None = None, return_lse: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         QT, A, B, cst, qs = self.prep(q, ly)
         # why: exact sinks + window (~132 tokens) via grouped fp32 bmm (no Hkv->Hq duplication), BEFORE Pass 2 so _select_blocks sees total max
         if q.ndim == 2:
@@ -658,17 +658,150 @@ class Decoder:
             le = pe.sum(1)
             oe = torch.bmm(pe.view(self.Hkv, self.g, -1), vx.float()).view(self.Hq, self.d)
             oc, mt, inv_lt, _ = self.passes(QT, A, B, cst, ly, Zp, t_lo, t_hi, me=me, le=le, z_bar=z_bar)
-            return oc + oe * (torch.exp2(me - mt) * inv_lt)[:, None]
-        Bsz = q.shape[0]
-        kxf = kx.float().reshape(Bsz * self.Hkv, -1, self.d)
-        vxf = vx.float().reshape(Bsz * self.Hkv, -1, self.d)
-        se = torch.bmm(qs.view(Bsz * self.Hkv, self.g, self.d), kxf.transpose(1, 2)).view(Bsz, self.Hq, -1)
-        me = se.max(2).values
-        pe = torch.exp2(se - me[:, :, None])
-        le = pe.sum(2)
-        oe = torch.bmm(pe.view(Bsz * self.Hkv, self.g, -1), vxf).view(Bsz, self.Hq, self.d)
-        oc, mt, inv_lt, _ = self.passes(QT, A, B, cst, ly, Zp, t_lo, t_hi, me=me, le=le, z_bar=z_bar)
-        return oc + oe * (torch.exp2(me - mt) * inv_lt)[:, :, None]
+            out = oc + oe * (torch.exp2(me - mt) * inv_lt)[:, None]
+        else:
+            Bsz = q.shape[0]
+            kxf = kx.float().reshape(Bsz * self.Hkv, -1, self.d)
+            vxf = vx.float().reshape(Bsz * self.Hkv, -1, self.d)
+            se = torch.bmm(qs.view(Bsz * self.Hkv, self.g, self.d), kxf.transpose(1, 2)).view(Bsz, self.Hq, -1)
+            me = se.max(2).values
+            pe = torch.exp2(se - me[:, :, None])
+            le = pe.sum(2)
+            oe = torch.bmm(pe.view(Bsz * self.Hkv, self.g, -1), vxf).view(Bsz, self.Hq, self.d)
+            oc, mt, inv_lt, _ = self.passes(QT, A, B, cst, ly, Zp, t_lo, t_hi, me=me, le=le, z_bar=z_bar)
+            out = oc + oe * (torch.exp2(me - mt) * inv_lt)[:, :, None]
+        if not return_lse:
+            return out
+        # mt is max in log2 units; inv_lt = 1 / sum(2^(s_t - mt)), so ln(sum(exp(s_nat))) = (mt - log2(inv_lt)) / LOG2E
+        lse = torch.where(inv_lt > 0.0, (mt - torch.log2(inv_lt.clamp_min(1e-38))) * (1.0 / LOG2E), float("-inf"))
+        return out, lse
+
+    def __call__(self, q: torch.Tensor, ly: Layer, Zp: torch.Tensor, t_lo: int, t_hi: int, kx: torch.Tensor, vx: torch.Tensor,
+                 z_bar: torch.Tensor | None = None) -> torch.Tensor:
+        return self._forward(q, ly, Zp, t_lo, t_hi, kx, vx, z_bar=z_bar, return_lse=False)  # type: ignore[return-value]
+
+    def call_with_lse(self, q: torch.Tensor, ly: Layer, Zp: torch.Tensor, t_lo: int, t_hi: int, kx: torch.Tensor, vx: torch.Tensor,
+                      z_bar: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
+        return self._forward(q, ly, Zp, t_lo, t_hi, kx, vx, z_bar=z_bar, return_lse=True)  # type: ignore[return-value]
+
+    def _get_mq_scratch(self, Q: int, splits_q: int, device: torch.device) -> dict[str, torch.Tensor]:
+        sc = getattr(self, "_mq_scratch", None)
+        need_qs = Q * splits_q
+        if sc is None or sc["U"].shape[0] < need_qs or sc["M"].shape[0] < Q or sc["M"].shape[1] < splits_q:
+            cap_q = max(Q, sc["M"].shape[0] if sc is not None else 0)
+            cap_s = max(splits_q, sc["M"].shape[1] if sc is not None else 0)
+            cap_qs = max(need_qs, cap_q * cap_s)
+            sc = {
+                "U": torch.empty(cap_qs, self.Hq, self.r, device=device, dtype=torch.float32),
+                "M": torch.empty(cap_q, cap_s, self.Hq, device=device, dtype=torch.float32),
+                "Lsum": torch.empty(cap_q, cap_s, self.Hq, device=device, dtype=torch.float32),
+                "L16": torch.empty(cap_q, cap_s, self.Hq, device=device, dtype=torch.float32),
+                "Mt": torch.empty(cap_q, self.Hq, device=device, dtype=torch.float32),
+                "InvLt": torch.empty(cap_q, self.Hq, device=device, dtype=torch.float32),
+                "Lcoded": torch.empty(cap_q, self.Hq, device=device, dtype=torch.float32),
+                "Lkept": torch.empty(cap_q, self.Hq, device=device, dtype=torch.float32),
+                "ActIdx": torch.empty(cap_q, 1, dtype=torch.int32, device=device),
+                "ActCount": torch.empty(cap_q, dtype=torch.int32, device=device),
+            }
+            self._mq_scratch = sc
+        return sc
+
+    def call_multi_query_with_lse(self, q: torch.Tensor, ly: Layer, Zp: torch.Tensor, t_lo: int, t_hi: int,
+                                  kx: torch.Tensor, vx: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """L2-shared batched multi-query attention over one shared prefix per batch row.
+
+        Args:
+            q: [B, H_q, Q, d]
+            Zp: [B, S, r // 2]
+            kx, vx: [B, H_kv, n_ex, d]
+        Returns:
+            (out [B, H_q, Q, d] fp32, lse [B, H_q, Q] fp32 in natural-log units)
+        """
+        Bsz, Hq, Q, d = q.shape
+        if self.online_mode != "cuda" or self._cuda_lib is None:
+            o_b: list[torch.Tensor] = []
+            l_b: list[torch.Tensor] = []
+            for bi in range(Bsz):
+                oq_list: list[torch.Tensor] = []
+                lq_list: list[torch.Tensor] = []
+                for qi in range(Q):
+                    oq, lq = self.call_with_lse(q[bi, :, qi], ly, Zp[bi], t_lo, t_hi, kx[bi], vx[bi])
+                    oq_list.append(oq)
+                    lq_list.append(lq)
+                o_b.append(torch.stack(oq_list, dim=1))
+                l_b.append(torch.stack(lq_list, dim=1))
+            return torch.stack(o_b, dim=0), torch.stack(l_b, dim=0)
+
+        assert self.cosB is not None and self.sinB is not None
+        n = max(0, t_hi - t_lo)
+        R2 = self.r // 2
+        r2_stride = Zp.shape[-1]
+        g2 = R2 if ly.g2 < 0 else ly.g2
+        s2 = 0 if ly.g2 < 0 else ly.s2
+        splits_q = _choose_online_splits(Q, Hq, q.device)
+        sc = self._get_mq_scratch(Q, splits_q, q.device)
+        nb_sub = sc["M"].shape[1]
+
+        need_tiles = triton.cdiv(max(1, t_hi) + 32, 32)
+        if need_tiles > self.cosB.shape[0]:
+            blk_off = (torch.arange(need_tiles, device=q.device, dtype=torch.float64) * 32.0)[:, None] * self.inv.double()[None, :]
+            self.cosB = blk_off.cos().float().contiguous()
+            self.sinB = blk_off.sin().float().contiguous()
+
+        stream = torch.cuda.current_stream(q.device).cuda_stream
+        o_outs: list[torch.Tensor] = []
+        l_outs: list[torch.Tensor] = []
+        for bi in range(Bsz):
+            q_q = q[bi].transpose(0, 1).contiguous()  # [Q, H_q, d]
+            QT, A, Bs, cst, qs = self.prep(q_q, ly)
+            # Single grouped bmm for exact sinks+window across all Q queries (reads kx/vx once)
+            kxf = kx[bi].float()
+            vxf = vx[bi].float()
+            qs_h = qs.view(Q, self.Hkv, self.g, d).transpose(0, 1).reshape(self.Hkv, Q * self.g, d)
+            se = torch.bmm(qs_h, kxf.transpose(1, 2)).view(self.Hkv, Q, self.g, -1).transpose(0, 1).reshape(Q, Hq, -1)
+            me = se.max(2).values
+            pe = torch.exp2(se - me[:, :, None])
+            le = pe.sum(2)
+            pe_h = pe.view(Q, self.Hkv, self.g, -1).transpose(0, 1).reshape(self.Hkv, Q * self.g, -1)
+            oe = torch.bmm(pe_h, vxf).view(self.Hkv, Q, self.g, d).transpose(0, 1).reshape(Q, Hq, d)
+
+            # Launch fused_online with Bsz=Q and zp_b_stride=0 so all Q queries share Zp[bi] in L2
+            rc = self._cuda_lib.launch_fused_online(
+                R2, Zp[bi].data_ptr(), QT.data_ptr(), A.data_ptr(), Bs.data_ptr(),
+                cst.data_ptr(), self.cosT.data_ptr(), self.sinT.data_ptr(),
+                self.cosB.data_ptr(), self.sinB.data_ptr(),
+                me.data_ptr(), sc["U"].data_ptr(), sc["M"].data_ptr(),
+                sc["Lsum"].data_ptr(), sc["L16"].data_ptr(),
+                Q, Hq, t_lo, n, r2_stride, 0, g2, s2, splits_q, nb_sub, stream,
+            )
+            if rc != 0:
+                raise RuntimeError(f"launch_fused_online (multi-query) failed with error code {rc}")
+            _select_blocks[(Q,)](
+                sc["M"], sc["Lsum"], me, le,
+                sc["Mt"], sc["InvLt"], sc["Lcoded"], sc["Lkept"], sc["ActIdx"], sc["ActCount"],
+                splits_q, nb_sub, 0.0, H=Hq, BLK=256, SKIP=False, num_warps=4,
+            )
+            u_hkv = torch.empty((self.Hkv, Q * self.g, self.r), dtype=torch.float16, device=q.device)
+            rc2 = self._cuda_lib.launch_finalize_u(
+                sc["U"].data_ptr(), sc["M"].data_ptr(), sc["L16"].data_ptr(),
+                sc["Mt"].data_ptr(), sc["InvLt"].data_ptr(), u_hkv.data_ptr(),
+                Q, splits_q, nb_sub, Hq, self.Hkv, self.r, stream,
+            )
+            if rc2 != 0:
+                raise RuntimeError(f"launch_finalize_u (multi-query) failed with error code {rc2}")
+
+            mt = sc["Mt"][:Q]
+            inv_lt = sc["InvLt"][:Q]
+            lcoded = sc["Lcoded"][:Q]
+            coded_mass = lcoded * inv_lt
+            oc_hkv = torch.bmm(u_hkv, ly.WV, out_dtype=torch.float32) * ly.sV[:, None, None]
+            oc = oc_hkv.view(self.Hkv, Q, self.g, d).transpose(0, 1).reshape(Q, Hq, d)
+            oc = oc + coded_mass[:, :, None] * ly.cV_f[self.heads][None, :, :]
+            out_b = oc + oe * (torch.exp2(me - mt) * inv_lt)[:, :, None]
+            lse_b = torch.where(inv_lt > 0.0, (mt - torch.log2(inv_lt.clamp_min(1e-38))) * (1.0 / LOG2E), float("-inf"))
+            o_outs.append(out_b.transpose(0, 1))
+            l_outs.append(lse_b.transpose(0, 1))
+        return torch.stack(o_outs, dim=0), torch.stack(l_outs, dim=0)
 
 
 def reference(q: torch.Tensor, sh, l: int, Z: torch.Tensor, t_lo: int, kx: torch.Tensor, vx: torch.Tensor,
